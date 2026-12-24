@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import namunbiDemo from './namunbiDemo.json'
 import './App.css'
 
 const profile = {
@@ -311,10 +312,91 @@ function ProjectFlow({ steps = [], title, mode = 'flow' }) {
   )
 }
 
+function renderAnswer(text) {
+  return text.split(/(\*\*[^*]+\*\*|\[\d+\])/).map((part, i) => {
+    if (/^\*\*.+\*\*$/.test(part)) return <strong key={i}>{part.slice(2, -2)}</strong>
+    if (/^\[\d+\]$/.test(part)) return <sup key={i} className="demo-ref">{part.slice(1, -1)}</sup>
+    return part
+  })
+}
+
+function NamunbiDemo() {
+  const [pick, setPick] = useState(null)
+  const [phase, setPhase] = useState('idle') // searching | waiting | typing | done
+  const [shown, setShown] = useState(0)
+  const timers = useRef([])
+  const clear = () => { timers.current.forEach((t) => { clearTimeout(t); clearInterval(t) }); timers.current = [] }
+  useEffect(() => clear, [])
+
+  const run = (item) => {
+    clear()
+    setPick(item)
+    setShown(0)
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setShown(item.answer.length)
+      setPhase('done')
+      return
+    }
+    setPhase('searching')
+    timers.current.push(setTimeout(() => {
+      if (item.ttft == null) { setShown(item.answer.length); setPhase('done'); return } // 고정 응답: LLM 호출 없음
+      setPhase('waiting')
+      timers.current.push(setTimeout(() => {
+        setPhase('typing')
+        const start = performance.now()
+        const span = Math.max(item.total - item.ttft, 0.3) * 1000
+        timers.current.push(setInterval(() => {
+          const n = Math.min(item.answer.length, Math.ceil(((performance.now() - start) / span) * item.answer.length))
+          setShown(n)
+          if (n >= item.answer.length) { clear(); setPhase('done') }
+        }, 30))
+      }, item.ttft * 1000))
+    }, 600))
+  }
+
+  return (
+    <div className="namunbi-demo">
+      <p className="demo-note">실제 나문비에 이력서와 포트폴리오 내용을 넣고 물어본 답변을 기록해 재생합니다. 정해진 질문만 가능합니다.</p>
+      <div className="demo-questions">
+        {namunbiDemo.items.map((item) => (
+          <button key={item.id} type="button" className="demo-question" aria-pressed={pick?.id === item.id} onClick={() => run(item)}>{item.question}</button>
+        ))}
+      </div>
+      <div className="demo-output" aria-live="polite">
+        {phase === 'searching' && <p className="demo-status">문서 검색 중…</p>}
+        {pick && phase !== 'searching' && (
+          <>
+            {pick.evidence.length > 0 && (
+              <ul className="demo-evidence">
+                {pick.evidence.map((ev) => (
+                  <li key={ev.n}>
+                    <strong><sup className="demo-ref">{ev.n}</sup> {ev.file} p.{ev.page}</strong>
+                    <span>{ev.excerpt}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {phase === 'waiting' && <p className="demo-status">답변 생성 중…</p>}
+            {phase !== 'waiting' && <p className="demo-answer">{renderAnswer(pick.answer.slice(0, shown))}</p>}
+            {phase === 'done' && (
+              <p className="demo-stat">
+                {pick.ttft == null
+                  ? `고정 응답(근거 없음) · ${namunbiDemo.model} (Apple Silicon, vLLM Metal)`
+                  : `실제 측정: 첫 글자 ${pick.ttft.toFixed(1)}초 · 전체 ${pick.total.toFixed(1)}초 · ${namunbiDemo.model} (Apple Silicon, vLLM Metal)`}
+              </p>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function App() {
   const [activeSection, setActiveSection] = useState('#intro')
   const [openProject, setOpenProject] = useState(null)
   const projectDialog = useRef(null)
+  const [demoOpen, setDemoOpen] = useState(false)
   const today = new Date()
   const [birthYear, birthMonth, birthDay] = profile.birthday.split('-').map(Number)
   const birthdayPending = today.getMonth() + 1 < birthMonth ||
@@ -423,7 +505,7 @@ function App() {
             </ul>
           </div>
         ))}
-        <dialog className="project-dialog" ref={projectDialog} onClose={() => setOpenProject(null)} onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()}>
+        <dialog className="project-dialog" ref={projectDialog} onClose={() => { setOpenProject(null); setDemoOpen(false) }} onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()}>
           {openProject && (
             <article className="project-card">
               <button className="project-dialog-close" type="button" aria-label="닫기" onClick={() => projectDialog.current.close()}>×</button>
@@ -435,6 +517,12 @@ function App() {
               {openProject.photo && <img className="project-photo" src={openProject.photo} alt={openProject.photoAlt} width={openProject.photoSize[0]} height={openProject.photoSize[1]} />}
               <ProjectFlow steps={openProject.flow} title={openProject.flowTitle} mode={openProject.flowMode} />
               <p className="project-description">{openProject.description}</p>
+              {openProject.name === '나문비' && (
+                <>
+                  <button className="project-link demo-toggle" type="button" aria-expanded={demoOpen} onClick={() => setDemoOpen(!demoOpen)}>{demoOpen ? '체험 닫기' : '체험하기'}</button>
+                  {demoOpen && <NamunbiDemo />}
+                </>
+              )}
               <div className="tag-list">
                 {openProject.tech.split(', ').map((tech) => <span key={tech}>{tech}</span>)}
               </div>
